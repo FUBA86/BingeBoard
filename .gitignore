@@ -1,0 +1,6 @@
+# 本地预览 / 打包产物
+_preview/
+*.zip
+node_modules/
+.DS_Store
+Thumbs.db

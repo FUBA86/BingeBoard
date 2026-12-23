@@ -3,6 +3,7 @@ import { ask, parseJson, parseSlots, parseFields } from '../llm.js';
 import { SYSTEM, setupPrompt, setupParts, castPrompt, listPrompt, forumContext } from './prompts.js';
 import { HABITS, AGES, ONLINE, TOPICS } from './corpus.js';
 import { gather, wiFresh } from './context.js';
+import { genSmall, PER } from './thread.js';
 import { R, int, real, chance, pick, weighted, shuffle, lognormal, sampleTime, defaultName, latinName, nameStyle, avatarFor, levelOf } from './rand.js';
 
 const M = 60e3, D = 86400e3, Y = 365 * D;
@@ -350,6 +351,7 @@ function listSlots(f, n, startI, seeds) {
         if (at > now - 20 * M) at = now - int(20, 300) * M;
         let replies = chance(.12) ? 0 : Math.round(lognormal(1.6, 1.1) * (REPLY_X[kind] ?? 1) * Math.min(1.6, .7 + (now - at) / (3 * D)));
         replies = Math.min(600, replies);
+        replies = snapReplies(replies);
         let last = { at, by: author };
         if (replies > 0) {
             const lastAgo = Math.min(now - at - M, lognormal(Math.log(replies > 40 ? 30 * M : 2 * H), 1.3));
@@ -363,6 +365,12 @@ function listSlots(f, n, startI, seeds) {
         });
     }
     return slots;
+}
+
+/* 别让末页只剩一楼：回复数正好落在 10/20/30（含 1 楼楼主就是 11/21/31 条）时减一，
+ * 免得为了看一条回复白翻一页、白花一次请求 */
+function snapReplies(n) {
+    return n >= PER && (n + 1) % PER === 1 ? n - 1 : n;
 }
 
 /* 热点和炸点分给回复多的帖子（覆盖掉话题种子） */
@@ -408,7 +416,7 @@ export function applyList(f, slots, got) {
             : null;
         const t = {
             id, board: s.board, title, author, at: s.at, tags: s.tags, pinned: 0, digest: s.replies > 60 && chance(.25), locked: false,
-            spoiler: !!s.spoiler, poll, views: s.views, replies: s.replies, likes: s.likes, heat: 0, last: { ...s.last, by: s.last.by ?? author }, excerpt: str(v['开头'], 120),
+            spoiler: !!s.spoiler, poll, views: s.views, replies: snapReplies(s.replies), likes: s.likes, heat: 0, last: { ...s.last, by: s.last.by ?? author }, excerpt: str(v['开头'], 120),
             floors: [], favorited: false, chars: s.chars ?? [], cp: s.cp ?? null,
             seed: { kind: s.kind, brief: s.topic ?? '', len: OP_LEN[s.kind] ?? 'opMid', total: s.replies + 1, last: null },
         };
@@ -455,7 +463,7 @@ export function listSlotsIn(f, n, from, to) {
     for (const s of slots) {
         s.at = sampleTime(from, to);
         const age = to - s.at;
-        s.replies = chance(.25) ? 0 : Math.min(200, Math.round(lognormal(1.2, .9) * (REPLY_X[s.kind] ?? 1) * Math.min(1, age / D)));
+        s.replies = snapReplies(chance(.25) ? 0 : Math.min(200, Math.round(lognormal(1.2, .9) * (REPLY_X[s.kind] ?? 1) * Math.min(1, age / D))));
         s.last = s.replies ? { at: sampleTime(Math.min(to, s.at + 2 * M), to), by: chance(.6) ? pickResident(f) : passer(f) } : { at: s.at, by: s.author };
         s.views = s.replies ? Math.round(s.replies * real(15, 45) + int(10, 80)) : int(2, 40);
         s.likes = Math.round(s.views * real(.004, .03));
@@ -575,6 +583,21 @@ export async function runJob(job, { onUpdate = () => {}, signal } = {}) {
             const bad = res.find(r => r.status === 'rejected');
             if (bad) throw bad.reason;
             settleCast(f, d.castSlots);
+            // 回复很少的帖子（≤3 条）：建站时就写完，点进去直接有内容，也不用再为它花请求
+            try {
+                const small = Object.values(f.threads).filter(t => t && t.replies <= 3 && t.floors.length <= 1).map(t => t.id);
+                if (small.length) {
+                    job.small = `顺手补写 ${small.length} 个冷帖的回复`;
+                    onUpdate();
+                    await genSmall(f, small, { signal });
+                    job.small = '';
+                    onUpdate();
+                }
+            } catch (e) {
+                if (e?.name === 'AbortError' || signal?.aborted) throw e;
+                console.warn('[stforum] 冷帖回复没写完，留着点进去再生成', e);
+                job.small = '';
+            }
             finish(f);
             job.step = STEPS.length;
         }

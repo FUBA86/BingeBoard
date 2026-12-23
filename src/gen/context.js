@@ -301,10 +301,10 @@ const asList = (arr, cap = 900) => (Array.isArray(arr) && arr.length
     ? cut(arr.map(x => (typeof x === 'string' ? x : x?.name ?? x?.title ?? x?.text ?? JSON.stringify(x))).join('；'), cap)
     : '');
 
-export function baiBaiBook({ history = 2500 } = {}) {
+/* 柏宝书的「当前状态」：时间地点、主角、变量、物品、计划、NPC —— 建站时当设定用 */
+export function baiBaiBookState() {
     const api = bookApi();
     if (!api) return '';
-    const out = [];
     try {
         const s = api.getSnapshot() ?? {};
         const bits = [];
@@ -333,16 +333,32 @@ export function baiBaiBook({ history = 2500 } = {}) {
         }
         if (Number.isFinite(s.point?.floor)) bits.push(`数据到第 ${s.point.floor + 1} 楼`);
         if (s.coverage?.complete === false && s.coverage.missingAiFloors?.length) bits.push(`（有 ${s.coverage.missingAiFloors.length} 楼缺摘要，这段记忆不完整）`);
-        if (bits.length) out.push(`【柏宝书 · 现在的状态】\n${bits.join('\n')}`);
+        return bits.length ? bits.join('\n') : '';
     } catch (e) {
         console.warn('[stforum] 读柏宝书快照失败', e);
+        return '';
     }
+}
+
+/* 柏宝书的「已播剧情」：压缩过的聊天历史 —— 这是观众已经看过的那部分，建站提炼 public 主要靠它 */
+export function baiBaiBookHistory(limit = 6000) {
+    const api = bookApi();
+    if (!api) return '';
     try {
         const h = api.getHistory?.()?.relativeText;
-        if (h?.trim()) out.push(`【柏宝书 · 之前的剧情（压缩过）】\n${cut(h, history)}`);
+        return h?.trim() ? cut(h, limit) : '';
     } catch (e) {
         console.warn('[stforum] 读柏宝书历史失败', e);
+        return '';
     }
+}
+
+export function baiBaiBook({ history = 6000 } = {}) {
+    const out = [];
+    const st = baiBaiBookState();
+    if (st) out.push(`【柏宝书 · 现在的状态】\n${st}`);
+    const h = baiBaiBookHistory(history);
+    if (h) out.push(`【柏宝书 · 之前的剧情（压缩过）】\n${h}`);
     return out.join('\n\n');
 }
 
@@ -466,8 +482,9 @@ export async function gather(src = {}, opts = {}) {
     const range = Number(src.range) || 0;
     const chat = src.chat === false ? '' : await chatContext(range, opts);
     const picked = src.chat === false ? 0 : pickChat(range).length;
-    // 柏宝书：读它的公开快照，「现在走到哪」最省 token 的写法，拿不到就当没有
-    const book = src.book === false ? '' : baiBaiBook();
+    // 柏宝书：状态当设定，压缩历史当「已经播出来的剧情」——观众只看得见这一部分
+    const book = src.book === false ? '' : baiBaiBookState();
+    const bookHistory = src.book === false ? '' : baiBaiBookHistory(6000);
     return {
         user: c.name1 || '用户',
         char: c.name2 || '',
@@ -476,6 +493,7 @@ export async function gather(src = {}, opts = {}) {
         world,
         chat,
         book,
-        info: { chars: chars.map(x => x.name), world: world.length, chat: picked, book: book.length },
+        bookHistory,
+        info: { chars: chars.map(x => x.name), world: world.length, chat: picked, book: book.length + bookHistory.length },
     };
 }

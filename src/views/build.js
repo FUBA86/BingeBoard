@@ -39,6 +39,7 @@ function view(app) {
     }).join('')}
   </ol>
   ${j?.sub && running ? `<div class="stf-subtle">${esc(j.sub)}</div>` : ''}
+  ${j?.small && running ? `<div class="stf-subtle">${icon('comment-dots', 'fa-regular')} ${esc(j.small)}</div>` : ''}
   ${j?.status === 'error' ? `<div class="stf-err"><b>${esc(j.error)}</b>${j.detail ? `<details><summary>看详细</summary><pre>${esc(String(j.detail).slice(0, 4000))}</pre></details>` : ''}</div>` : ''}
 </section>`;
 

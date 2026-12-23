@@ -1,6 +1,7 @@
 /* 帖子页、发帖。点进哪页生成哪页 */
-import { acc, board, me, opOf, postsOf, statsOf, toggleLike, toggleFavorite, vote, createThread, replyThread, replySub } from '../store.js';
+import { acc, board, me, opOf, postsOf, statsOf, toggleLike, toggleFavorite, vote, createThread, replyThread, replySub, tick } from '../store.js';
 import { layout, genPage, genSubs, missingOn, subsState, pages, PER } from '../gen/thread.js';
+import { int } from '../gen/rand.js';
 import { esc, ago, num, avatar, userLink, lvChip, badges, icon, tagChips, prefixTag, hotMark, plain } from '../ui.js';
 import { threadList, pager, boardTag } from './home.js';
 
@@ -114,6 +115,7 @@ function threadView(app, r) {
       <button class="stf-act${t.favorited ? ' liked' : ''}" data-act="fav" title="${t.favorited ? '已收藏' : '收藏'}">${icon('star', t.favorited ? 'fa-solid' : 'fa-regular')}<span>${t.favorited ? '已收藏' : '收藏'}</span></button>
       <button class="stf-act${r.op ? ' liked' : ''}" data-act="only-op" title="只看楼主">${icon('user-pen')}<span>只看楼主</span></button>
       <button class="stf-act" data-act="fire" title="推热门">${icon('fire')}<span>推热门</span></button>
+      ${t.replies < 12 && !t.locked ? `<button class="stf-act" data-act="bump" title="顶上去，让更多人点进来">${icon('arrow-up')}<span>顶一下</span></button>` : ''}
       <span class="grow"></span>
       ${op && !t.locked ? `<button class="stf-act" data-act="reply-floor" data-pid="${esc(op.id)}">${icon('reply')}<span>回复</span></button>` : ''}
     </div>
@@ -155,16 +157,16 @@ function composeView(app, r) {
 }
 
 /* ---------- 自动生成 ---------- */
-export async function ensure(app, tid, page, { force = false } = {}) {
+export async function ensure(app, tid, page, { force = false, scope = 'batch' } = {}) {
     const f = app.f, t = f.threads[tid];
     if (!t) return;
-    const key = `${tid}:${page}`;
+    const key = `${tid}:${page}:${scope}`;
     if (force) dead.delete(key);
     if (genning.has(key) || dead.has(key)) return;
     if (!missingOn(f, t, page).length) return;
     genning.add(key);
     try {
-        await genPage(f, tid, page, { signal: app.settleSignal() });
+        await genPage(f, tid, page, { signal: app.settleSignal(), scope });
         dead.delete(key);
         app.f && app.rerender();
     } catch (e) {
@@ -218,7 +220,7 @@ export const actions = {
         const id = createThread(f, { board: b, title, text: body, tags, spoiler, poll });
         app.toast('发布成功。点右下角刷新，看看有没有人来', 'success');
         app.reset({ v: 'thread', id, page: 1 });
-        setTimeout(() => ensure(app, id, 1), 120);
+        setTimeout(() => ensure(app, id, 1, { scope: 'page' }), 120);
     },
     'reply-submit': (app, data) => {
         const f = app.f, r = app.route;
@@ -234,7 +236,8 @@ export const actions = {
         } else {
             const pid = replyThread(f, t.id, body, tg?.quote ? tg.pid : null);
             app.replace({ target: null, page: pages(t) });
-            genPage(f, t.id, pages(t)).then(() => app.rerender()).catch(() => {});
+            // 只补「你这一楼下面缺的那几楼」，不顺手写满 20 楼
+            genPage(f, t.id, pages(t), { signal: app.settleSignal(), scope: 'page' }).then(() => app.rerender()).catch(() => {});
             void pid;
         }
     },
@@ -269,6 +272,19 @@ export const actions = {
         ta.selectionStart = ta.selectionEnd = s + at + sel.length;
     },
     like: (app, el) => { toggleLike(app.f, el.dataset.pid); app.rerender(); },
+    // 顶帖：冷帖点一下就多几个人进来回，回复一次写齐（一帖最多 20 楼内），不用翻页再等
+    bump: (app) => {
+        const f = app.f, t = f.threads[app.route.id];
+        if (!t) return;
+        if (t.locked) return app.toast('该帖已锁定', 'error');
+        t.replies += int(3, 6);
+        t.views += int(20, 90);
+        t.last = { ...t.last, at: Math.min(f.clock.now, t.last.at + int(3, 25) * 60e3) };
+        tick(f);
+        app.toast('顶上去了，等人来盖楼', 'success');
+        app.rerender();
+        genPage(f, t.id, 1, { signal: app.settleSignal(), scope: 'batch' }).then(() => app.rerender()).catch(() => {});
+    },
     fav: (app, el) => { toggleFavorite(app.f, app.route.id); app.rerender(); },
     'only-op': (app) => app.replace({ op: !app.route.op }),
     fire: (app) => {

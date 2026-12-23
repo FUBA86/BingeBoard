@@ -3,7 +3,7 @@
 import { ask, parseSlots } from '../llm.js';
 import { SYSTEM, JUDGE_SYSTEM, judgePrompt, ratePrompt, dmPrompt, listPrompt, forumContext } from './prompts.js';
 import { listSlotsIn, applyList, anySlot, pickResident, authorDesc } from './build.js';
-import { genPage, genSubs, pages } from './thread.js';
+import { genPage, genSubs, pages, PER } from './thread.js';
 import { wiFresh } from './context.js';
 import { int, real, chance, pick, weighted, poisson } from './rand.js';
 import { acc, me, touch, bumpRank, dmWith } from '../store.js';
@@ -34,6 +34,9 @@ function parseJudge(text) {
 }
 
 /* ---------- 二、纯数字模拟：老帖涨回复、涨浏览 ---------- */
+/* 别让末页只剩一楼（回复数刚好是 10/20/30 这种），多补一楼把那一页填起来 */
+const snapPage = n => (n >= PER && (n + 1) % PER === 1 ? n + 1 : n);
+
 function simulate(f, elapsed) {
     const now = f.clock.now;
     const hours = Math.min(72, Math.max(0, elapsed / H));
@@ -46,7 +49,7 @@ function simulate(f, elapsed) {
         const fresh = Math.min(12, Math.max(0, newReplies));
         t.views += Math.round(fresh * real(12, 30) + hours * real(.5, 3));
         if (fresh > 0) {
-            t.replies += fresh;
+            t.replies = snapPage(t.replies + fresh);
             const at = now - int(1, Math.max(2, Math.round(hours * 30))) * M;
             t.last = { at: Math.max(t.at + M, at), by: pickResident(f) ?? t.last.by };
             t.heat = Math.min(99, Math.round(Math.log2(t.replies + 1) * 14));
@@ -85,11 +88,11 @@ async function replyMine(f, signal) {
     for (const t of mine) {
         const want = t.replies === 0 ? int(1, 4) : int(0, 4);
         if (!want) continue;
-        t.replies += want;
+        t.replies = snapPage(t.replies + want);
         t.last = { at: now - int(1, 12) * M, by: pickResident(f) ?? t.last.by };
         if (t.seed) t.seed.brief = t.replies <= 3 ? '楼主刚发的帖子，前几楼来看' : '帖子聊开了，后面几楼在接话';
         const page = pages(t);
-        try { await genPage(f, t.id, page, { signal }); } catch (e) { if (e?.name === 'AbortError') return total; console.warn('[stforum] 回帖失败', e); }
+        try { await genPage(f, t.id, page, { signal, scope: 'page' }); } catch (e) { if (e?.name === 'AbortError') return total; console.warn('[stforum] 回帖失败', e); }
         notify(f, { type: 'reply', thread: t.id, from: t.last.by, text: `有人回复了你的帖子《${t.title}》` });
         total += want;
     }

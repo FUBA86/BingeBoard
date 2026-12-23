@@ -90,7 +90,7 @@ export function syncClock(f) {
 export const startClock = () => {};
 export const stopClock = () => {};
 
-const tick = f => {
+export const tick = f => {
     const t = Date.now();
     f.clock.now = t > f.clock.now + 1000 ? t : f.clock.now + 1000;
     return f.clock.now;

@@ -72,6 +72,7 @@ function view(app) {
     <label class="stf-field"><span>聊天读多少</span><select class="text_pole" name="range">${[20, 50, 100, 200].map(v => `<option value="${v}" ${Number(src.range) === v ? 'selected' : ''}>最近 ${v} 条</option>`).join('')}</select></label>
     ${hint('这部剧是聊天里那条故事线拍出来的。角色卡和世界书决定人物和设定，聊天记录决定已经播到哪。柏宝书是「现在走到哪」的补充：时间地点、主角状态、物品、计划、压缩过的历史都在这里，装了勾上更贴。')}
     ${bookOk ? '' : `<div class="stf-subtle">没检测到柏宝书（STBaiBaiBook），这一项先关着。</div>`}
+    ${j?.data?.src?.info ? `<div class="stf-subtle">上次实际读到的：角色卡 ${(j.data.src.info.chars ?? []).length} 张 · 世界书 ${j.data.src.info.world ?? 0} 字 · 聊天 ${j.data.src.info.chat ?? 0} 条 · 柏宝书 ${j.data.src.info.book ?? 0} 字</div>` : ''}
   </section>
   <section class="stf-card stf-form">
     <h3 class="stf-card-title">${icon('plug')}接口</h3>

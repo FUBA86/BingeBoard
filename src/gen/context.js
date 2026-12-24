@@ -301,52 +301,73 @@ const asList = (arr, cap = 900) => (Array.isArray(arr) && arr.length
     ? cut(arr.map(x => (typeof x === 'string' ? x : x?.name ?? x?.title ?? x?.text ?? JSON.stringify(x))).join('；'), cap)
     : '');
 
-/* 柏宝书的「当前状态」：时间地点、主角、变量、物品、计划、NPC —— 建站时当设定用 */
+/* 变量树拍平成 a.b.c=值，一行一条，省 token */
+const brief = x => (typeof x === 'string' ? x : x == null ? '' : JSON.stringify(x)).slice(0, 40);
+function flatVars(v, cap = 1200) {
+    if (v == null) return '';
+    const out = [];
+    const walk = (node, path, depth) => {
+        if (out.length > 120) return;
+        if (Array.isArray(node)) { out.push(`${path}=${node.map(brief).join('/')}`); return; }
+        if (node && typeof node === 'object') {
+            const keys = Object.keys(node);
+            if (!keys.length) return;
+            if (depth >= 4) { out.push(`${path}=${brief(node)}`); return; }
+            for (const k of keys) walk(node[k], path ? `${path}.${k}` : k, depth + 1);
+            return;
+        }
+        if (node !== '' && node != null) out.push(`${path}=${brief(node)}`);
+    };
+    try { walk(v, '', 0); } catch { return ''; }
+    return cut(out.join('；'), cap);
+}
+
+/* 柏宝书的「当前状态」：时间地点、主角、变量、物品、计划、NPC —— 建站时当设定用。
+ * 每一块单独 try，缺一块不影响其它块（以前整块一崩就全空） */
 export function baiBaiBookState() {
     const api = bookApi();
     if (!api) return '';
-    try {
-        const s = api.getSnapshot() ?? {};
-        const bits = [];
-        if (s.state?.time || s.state?.location) bits.push(`时间地点：${[s.state.time, s.state.location].filter(Boolean).join(' · ')}`);
+    const s = (() => { try { return api.getSnapshot() ?? {}; } catch (e) { console.warn('[stforum] 读柏宝书快照失败', e); return null; } })();
+    if (!s) return '';
+    const bits = [];
+    const part = (label, fn) => {
         try {
-            const p = s.protagonist;
-            if (p && typeof p === 'object') {
-                const line = Object.entries(p).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('，');
-                if (line) bits.push(`主角：${line}`);
-            }
-        } catch { /* 字段结构变了就跳过 */ }
-        const vars = flatVars(s.vars, 1200);
-        if (vars) bits.push(`变量：${vars}`);
-        for (const [label, arr] of [['物品', s.items], ['计划', s.plans], ['场景', s.scenes], ['NPC', s.npcs], ['近期事件', s.itemLog]]) {
-            const t = asList(arr);
+            const t = fn();
             if (t) bits.push(`${label}：${t}`);
-        }
-        const life = Array.isArray(s.lifeDetails)
-            ? s.lifeDetails.filter(x => x?.text).map(x => `${x.subject === 'user' ? '主角' : x.subject ?? ''}：${x.text}`).join('；')
-            : '';
-        if (life) bits.push(`生活细节：${cut(life, 600)}`);
-        if (Array.isArray(s.npcs) && s.npcs.length) {
-            const aff = s.npcs.filter(n => n?.name && (n.affinityInner != null || n.affinityOuter != null))
-                .map(n => `${n.name}（内心 ${n.affinityInner ?? '?'} / 外在 ${n.affinityOuter ?? '?'}${n.affinityNote ? `，${n.affinityNote}` : ''}）`).join('；');
-            if (aff) bits.push(`NPC 态度：${cut(aff, 600)}`);
-        }
-        if (Number.isFinite(s.point?.floor)) bits.push(`数据到第 ${s.point.floor + 1} 楼`);
-        if (s.coverage?.complete === false && s.coverage.missingAiFloors?.length) bits.push(`（有 ${s.coverage.missingAiFloors.length} 楼缺摘要，这段记忆不完整）`);
-        return bits.length ? bits.join('\n') : '';
-    } catch (e) {
-        console.warn('[stforum] 读柏宝书快照失败', e);
-        return '';
+        } catch { /* 字段结构变了就跳过这一块 */ }
+    };
+    part('时间地点', () => [s.state?.time, s.state?.location].filter(Boolean).join(' · '));
+    part('主角', () => (s.protagonist && typeof s.protagonist === 'object'
+        ? cut(Object.entries(s.protagonist).filter(([, v]) => v).map(([k, v]) => `${k}=${String(v).slice(0, 120)}`).join('，'), 900) : ''));
+    part('变量', () => flatVars(s.vars, 1200));
+    for (const [label, arr] of [['物品', s.items], ['计划', s.plans], ['场景', s.scenes], ['NPC', s.npcs], ['近期事件', s.itemLog]]) {
+        part(label, () => asList(arr));
     }
+    part('生活细节', () => (Array.isArray(s.lifeDetails)
+        ? cut(s.lifeDetails.filter(x => x?.text).map(x => `${x.subject === 'user' ? '主角' : x.subject ?? ''}：${x.text}`).join('；'), 600)
+        : ''));
+    part('NPC 态度', () => (Array.isArray(s.npcs) && s.npcs.length
+        ? cut(s.npcs.filter(n => n?.name && (n.affinityInner != null || n.affinityOuter != null))
+            .map(n => `${n.name}（内心 ${n.affinityInner ?? '?'} / 外在 ${n.affinityOuter ?? '?'}${n.affinityNote ? `，${n.affinityNote}` : ''}）`).join('；'), 600)
+        : ''));
+    if (Number.isFinite(s.point?.floor)) bits.push(`数据到第 ${s.point.floor + 1} 楼`);
+    if (s.coverage?.complete === false && s.coverage.missingAiFloors?.length) bits.push(`（有 ${s.coverage.missingAiFloors.length} 楼缺摘要，这段记忆不完整）`);
+    return bits.join('\n');
 }
 
-/* 柏宝书的「已播剧情」：压缩过的聊天历史 —— 这是观众已经看过的那部分，建站提炼 public 主要靠它 */
-export function baiBaiBookHistory(limit = 6000) {
+/* 柏宝书的「已播剧情」：压缩过的聊天历史 —— 这是观众已经看过的那部分，建站提炼 public 主要靠它。
+ * 太长时保留开头 + 结尾（结尾是最新的剧情，观众聊得最多的就是这一段），中间省略 */
+export function baiBaiBookHistory(limit = 7000) {
     const api = bookApi();
     if (!api) return '';
     try {
-        const h = api.getHistory?.()?.relativeText;
-        return h?.trim() ? cut(h, limit) : '';
+        const raw = api.getHistory?.();
+        const t = String(raw?.relativeText ?? raw?.text ?? '').trim();
+        if (!t) return '';
+        const chars = [...t];
+        if (chars.length <= limit) return t;
+        const head = Math.floor(limit * .35), tail = limit - head;
+        return `${chars.slice(0, head).join('')}\n……（中间省略）……\n${chars.slice(-tail).join('')}`;
     } catch (e) {
         console.warn('[stforum] 读柏宝书历史失败', e);
         return '';
@@ -484,7 +505,7 @@ export async function gather(src = {}, opts = {}) {
     const picked = src.chat === false ? 0 : pickChat(range).length;
     // 柏宝书：状态当设定，压缩历史当「已经播出来的剧情」——观众只看得见这一部分
     const book = src.book === false ? '' : baiBaiBookState();
-    const bookHistory = src.book === false ? '' : baiBaiBookHistory(6000);
+    const bookHistory = src.book === false ? '' : baiBaiBookHistory();
     return {
         user: c.name1 || '用户',
         char: c.name2 || '',
